@@ -12,6 +12,7 @@ import random
 import ssl
 import time
 import zlib
+import inspect
 from collections import deque
 from dataclasses import dataclass, field
 from typing import (
@@ -628,3 +629,58 @@ class Transport:
 
 
 HTTP_CLIENT_HEADERS = Union[Mapping[str, str], Headers, None]
+
+
+async def maybe_await(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+# HTTP Client implementation
+class HTTPClient:
+    def __init__(
+        self,
+        timeout: float = 30.0,
+        retry_count: int = 0,
+        retrier: Optional[Retriable] = None,
+        plugins: Optional[list[Plugin]] = None,
+        transport: Optional[Transport] = None,
+    ) -> None:
+        self.timeout = timeout  # per attempt just like Go's http.Client timeout
+        self.retry_count = max(0, retry_count)
+        self.retrier = retrier or NoRetrier()
+        self.plugins: list[Plugin] = list(plugins or [])
+        self.transport = transport or Transport()
+
+    def add_plugin(self, plugin: Plugin) -> None:
+        self.plugins.append(plugin)
+
+    @staticmethod
+    def build(
+        method: str, url: str, body: HTTP_CLIENT_BODY, headers: HTTP_CLIENT_HEADERS
+    ) -> Request:
+        header = headers.copy() if isinstance(headers, Headers) else Headers(headers)
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+            header.setdefault("Content-Type", "application/json")
+        elif isinstance(body, str):
+            body = body.encode()
+        return Request(method=method.upper(), url=url, headers=header, body=body)
+
+    # HTTP lifecycle such as close the connection and transport itself
+    async def aclose(self) -> None:
+        await self.transport.aclose()
+
+    async def __aenter__(self) -> "HTTPClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
+
+    async def hook(self, name: str, *args: Any) -> None:
+        for plugin in self.plugins:
+            try:
+                await maybe_await(getattr(plugin, name)(*args))
+            except Exception:
+                log.exception(
+                    "Heimdall plugin %s.%s failed", type(plugin).__name__, name
+                )
