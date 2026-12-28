@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aioheimdall"
+dynamic = ["version"]
+description = "An asynchronous, dependency-free Python port of gojek/heimdall"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["asyncio", "http", "http-client", "retry", "backoff", "heimdall"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+]
+dependencies = []
+
+[tool.hatch.version]
+path = "aioheimdall/client.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["aioheimdall"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["aioheimdall", "README.md", "LICENSE", "pyproject.toml"]
