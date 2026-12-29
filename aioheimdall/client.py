@@ -27,7 +27,6 @@ from typing import (
 )
 from urllib.parse import SplitResult, urljoin, urlsplit
 
-
 __version__ = "0.1.0a1"
 
 # TODO: export HTTPClient, HystrixClient and HystrixConfig once they are implemented
@@ -98,9 +97,7 @@ def decode_body(body: bytes, encoding: Optional[str]) -> bytes:
     if not encoding or not body:
         return body
 
-    result_encode = reversed(
-        [encode.strip().lower() for encode in encoding.split(",") if encode.strip()]
-    )
+    result_encode = reversed([encode.strip().lower() for encode in encoding.split(",") if encode.strip()])
     for _encode in result_encode:
         if _encode in ("gzip", "x-gzip"):
             body = gzip.decompress(body)
@@ -120,18 +117,11 @@ class Plugin:
     Errors will be raised inside hooks are logged and never terminated the request
     """
 
-    def on_request_start(self, request: Request) -> Union[None, Awaitable[None]]:
-        ...
+    def on_request_start(self, request: Request) -> Union[None, Awaitable[None]]: ...
 
-    def on_request_end(
-        self, request: Request, response: Response
-    ) -> Union[None, Awaitable[None]]:
-        ...
+    def on_request_end(self, request: Request, response: Response) -> Union[None, Awaitable[None]]: ...
 
-    def on_error(
-        self, request: Request, error: Exception
-    ) -> Union[None, Awaitable[None]]:
-        ...
+    def on_error(self, request: Request, error: Exception) -> Union[None, Awaitable[None]]: ...
 
 
 class RequestLogger(Plugin):
@@ -164,9 +154,7 @@ HTTP_NON_IDEMPOTENT = ("POST", "PUT", "PATCH")
 class Headers:
     """Ordered, case-insensitive and multi-value HTTP headers"""
 
-    def __init__(
-        self, items: Union[Mapping[str, str], Iterable[tuple[str, str]], None] = None
-    ) -> None:
+    def __init__(self, items: Union[Mapping[str, str], Iterable[tuple[str, str]], None] = None) -> None:
         self._items: list[tuple[str, str]] = []
         if isinstance(items, Mapping):
             items = items.items()
@@ -261,9 +249,7 @@ class HeimdallError(Exception):
     All attempts failed will holds one error per attempt (like Go's multi-error)
     """
 
-    def __init__(
-        self, errors: list[Exception], response: Optional["Response"] = None
-    ) -> None:
+    def __init__(self, errors: list[Exception], response: Optional["Response"] = None) -> None:
         self.errors = errors
         self.response = response
         super().__init__("; ".join(f"{type(e).__name__}: {e}" for e in errors))
@@ -275,28 +261,22 @@ class ServerError(Exception):
         super().__init__(f"server error: {response.status_code} {response.reason}")
 
 
-class RequestTimeoutError(Exception):
-    ...
+class RequestTimeoutError(Exception): ...
 
 
-class ProtocolError(Exception):
-    ...
+class ProtocolError(Exception): ...
 
 
-class TooManyRedirects(Exception):
-    ...
+class TooManyRedirects(Exception): ...
 
 
-class CircuitOpenError(Exception):
-    ...
+class CircuitOpenError(Exception): ...
 
 
-class MaxConcurrencyError(Exception):
-    ...
+class MaxConcurrencyError(Exception): ...
 
 
-class HystrixTimeoutError(Exception):
-    ...
+class HystrixTimeoutError(Exception): ...
 
 
 class _NoResponse(ConnectionError):
@@ -305,8 +285,7 @@ class _NoResponse(ConnectionError):
 
 # backoff and retries implementation just like on the Go's heimdall
 class Backoff(Protocol):
-    def next(self, retry: int) -> float:
-        ...
+    def next(self, retry: int) -> float: ...
 
 
 class ConstantBackoff:
@@ -347,8 +326,7 @@ class ExponentialBackoff:
 
 
 class Retriable(Protocol):
-    def next_interval(self, retry: int) -> float:
-        ...
+    def next_interval(self, retry: int) -> float: ...
 
 
 class Retrier:
@@ -377,9 +355,7 @@ class NoRetrier:
 class Connection:
     __slots__ = ("reader", "writer")
 
-    def __init__(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.reader = reader
         self.writer = writer
 
@@ -391,16 +367,12 @@ class Connection:
 
 
 class ConnectionPool:
-    def __init__(
-        self, ssl_context: Optional[ssl.SSLContext], max_idle_per_host: int
-    ) -> None:
+    def __init__(self, ssl_context: Optional[ssl.SSLContext], max_idle_per_host: int) -> None:
         self._ssl = ssl_context
         self._max_idle = max_idle_per_host
         self._idle: dict[tuple[str, str, int], deque[Connection]] = {}
 
-    async def acquire(
-        self, scheme: str, host: str, port: int
-    ) -> tuple[Connection, bool]:
+    async def acquire(self, scheme: str, host: str, port: int) -> tuple[Connection, bool]:
         key = (scheme, host, port)
         idle = self._idle.get(key)
         while idle:
@@ -422,9 +394,7 @@ class ConnectionPool:
         return Connection(reader, writer), False
 
     async def aclose(self) -> None:
-        connections = [
-            connection for query in self._idle.values() for connection in query
-        ]
+        connections = [connection for query in self._idle.values() for connection in query]
         self._idle.clear()
         for connection in connections:
             connection.close()
@@ -455,9 +425,7 @@ class Transport:
         follow_redirects: bool = True,
         max_redirects: int = 10,
     ) -> None:
-        self._pool = ConnectionPool(
-            ssl_context=ssl_context, max_idle_per_host=max_idle_per_host
-        )
+        self._pool = ConnectionPool(ssl_context=ssl_context, max_idle_per_host=max_idle_per_host)
         self.follow_redirects = follow_redirects
         self.max_redirects = max_redirects
 
@@ -486,15 +454,11 @@ class Transport:
         if body is not None or method in HTTP_NON_IDEMPOTENT:
             header.set("Content-Length", len(body or b""))
 
-        lines = [f"{method} {target} HTTP/1.1"] + [
-            f"{key}: {value}" for key, value in header.items()
-        ]
+        lines = [f"{method} {target} HTTP/1.1"] + [f"{key}: {value}" for key, value in header.items()]
         result = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + (body or b"")
         return result
 
-    async def _send(
-        self, method: str, url: str, headers: Headers, body: Optional[bytes]
-    ) -> Response:
+    async def _send(self, method: str, url: str, headers: Headers, body: Optional[bytes]) -> Response:
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         if scheme not in ("http", "https") or not parts.hostname:
@@ -546,11 +510,7 @@ class Transport:
         for index in range(self.max_redirects + 1):
             response = await self._send(method, url, headers, body)
             location = response.headers.get("location")
-            if (
-                not self.follow_redirects
-                or not location
-                or response.status_code not in HTTP_STATUS_CODES_REDIRECT
-            ):
+            if not self.follow_redirects or not location or response.status_code not in HTTP_STATUS_CODES_REDIRECT:
                 return response
 
             new_url = urljoin(url, location)
@@ -574,15 +534,11 @@ class Transport:
         raise TooManyRedirects(f"Stopped after {self.max_redirects} redirects")
 
     @staticmethod
-    async def _read_response(
-        reader: asyncio.StreamReader, method: str
-    ) -> tuple[int, str, Headers, bytes, bool]:
+    async def _read_response(reader: asyncio.StreamReader, method: str) -> tuple[int, str, Headers, bytes, bool]:
         while True:
             line = await reader.readline()
             if not line:
-                raise _NoResponse(
-                    "Server is closed the connection without any responsee"
-                )
+                raise _NoResponse("Server is closed the connection without any responsee")
             version, _, rest = line.decode("latin-1").rstrip("\r\n").partition(" ")
             code, _, reason = rest.partition(" ")
 
@@ -598,9 +554,7 @@ class Transport:
 
         connection_header = (headers.get("connection") or "").lower()
         keep_alive = (
-            ("close" not in connection_header)
-            if version == "HTTP/1.1"
-            else ("keep-alive" in connection_header)
+            ("close" not in connection_header) if version == "HTTP/1.1" else ("keep-alive" in connection_header)
         )
         transfer_encode = (headers.get("transfer-encoding") or "").lower()
         length = headers.get("content-length")
@@ -655,9 +609,7 @@ class HTTPClient:
         self.plugins.append(plugin)
 
     @staticmethod
-    def build(
-        method: str, url: str, body: HTTP_CLIENT_BODY, headers: HTTP_CLIENT_HEADERS
-    ) -> Request:
+    def build(method: str, url: str, body: HTTP_CLIENT_BODY, headers: HTTP_CLIENT_HEADERS) -> Request:
         header = headers.copy() if isinstance(headers, Headers) else Headers(headers)
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
@@ -681,6 +633,67 @@ class HTTPClient:
             try:
                 await maybe_await(getattr(plugin, name)(*args))
             except Exception:
-                log.exception(
-                    "Heimdall plugin %s.%s failed", type(plugin).__name__, name
+                log.exception("Heimdall plugin %s.%s failed", type(plugin).__name__, name)
+
+    async def do_request(self, request: Request) -> Response:
+        errors: list[Exception] = []
+        last_response: Optional[Response] = None
+
+        for attempt in range(self.retry_count + 1):
+            _request = Request(
+                method=request.method,
+                url=request.url,
+                headers=request.headers.copy(),
+                body=request.body,
+            )
+            _request.start_time = time.monotonic()
+            await self.hook("on_request_start", _request)
+            try:
+                response = await asyncio.wait_for(self.transport.round_per_trip(request=_request), self.timeout)
+            except ValueError:
+                # raise when there's bad URL or headers
+                # since retrying won't be helped
+                raise
+            except asyncio.TimeoutError:
+                err: Exception = RequestTimeoutError(
+                    f"Timeout after {self.timeout} seconds: {request.method} {request.url}"
                 )
+                await self.hook("on_error", _request, err)
+                errors.append(err)
+                last_response = None
+            except Exception as e:
+                # error which raised when CancelledError passes through
+                await self.hook("on_error", _request, e)
+                errors.append(e)
+                last_response = None
+            else:
+                response.elapsed = time.monotonic() - _request.start_time
+                await self.hook("on_request_end", _request, response)
+                if response.status_code < 500:
+                    return response
+                errors.append(ServerError(response=response))
+                last_response = response
+
+            if attempt < self.retry_count:
+                await asyncio.sleep(self.retrier.next_interval(attempt))
+
+        raise HeimdallError(errors=err, response=last_response)
+
+    # HTTP verbs method implementation which invoked from `do_request` function
+    async def get(self, url: str, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="GET", url=url, body=None, headers=headers))
+
+    async def head(self, url: str, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="HEAD", url=url, body=None, headers=headers))
+
+    async def delete(self, url: str, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="DELETE", url=url, body=None, headers=headers))
+
+    async def post(self, url: str, body: HTTP_CLIENT_BODY = None, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="POST", url=url, body=body, headers=headers))
+
+    async def put(self, url: str, body: HTTP_CLIENT_BODY = None, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="PUT", url=url, body=body, headers=headers))
+
+    async def patch(self, url: str, body: HTTP_CLIENT_BODY = None, headers: HTTP_CLIENT_HEADERS = None) -> Response:
+        return await self.do_request(self.build(method="PATCH", url=url, body=body, headers=headers))
