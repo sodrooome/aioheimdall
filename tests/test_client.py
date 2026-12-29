@@ -18,9 +18,7 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         self.connections = 0
         self.requests = []
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
-        self.base = "http://127.0.0.1:{0}".format(
-            self.server.sockets[0].getsockname()[1]
-        )
+        self.base = "http://127.0.0.1:{0}".format(self.server.sockets[0].getsockname()[1])
         self.transport = Transport()
 
     async def asyncTearDown(self):
@@ -57,9 +55,7 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
                         "Content-Encoding: deflate, gzip",
                     )
                 elif path == "/chunked":
-                    writer.write(
-                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n"
-                    )
+                    writer.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n")
                 elif path == "/redirect":
                     reply("302 Found", b"", "Location: /gzip")
                 elif path == "/loop":
