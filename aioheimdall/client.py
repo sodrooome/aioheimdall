@@ -27,9 +27,8 @@ from typing import (
 )
 from urllib.parse import SplitResult, urljoin, urlsplit
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0"
 
-# TODO: export HTTPClient, HystrixClient and HystrixConfig once they are implemented
 __all__ = [
     "Request",
     "Response",
@@ -50,6 +49,9 @@ __all__ = [
     "CircuitOpenError",
     "MaxConcurrencyError",
     "HystrixTimeoutError",
+    "HTTPClient",
+    "HystrixClient",
+    "HystrixConfig",
 ]
 
 HTTP_STATUS_CODES_REDIRECT = (301, 302, 303, 307, 308)
@@ -677,7 +679,7 @@ class HTTPClient:
             if attempt < self.retry_count:
                 await asyncio.sleep(self.retrier.next_interval(attempt))
 
-        raise HeimdallError(errors=err, response=last_response)
+        raise HeimdallError(errors=errors, response=last_response)
 
     # HTTP verbs method implementation which invoked from `do_request` function
     async def get(self, url: str, headers: HTTP_CLIENT_HEADERS = None) -> Response:
@@ -697,3 +699,122 @@ class HTTPClient:
 
     async def patch(self, url: str, body: HTTP_CLIENT_BODY = None, headers: HTTP_CLIENT_HEADERS = None) -> Response:
         return await self.do_request(self.build(method="PATCH", url=url, body=body, headers=headers))
+
+
+# Circuit breaker implementation just like hystrix-go semantcis but with
+# simplified event local and without locking
+@dataclass
+class HystrixConfig:
+    """Initialization will follow heimdall's hystrix client, times in seconds"""
+
+    timeout: float = 30.0
+    max_concurrent_requests: int = 100
+    request_volume_threshold: int = 10  # minimum request in window before request can trip
+    sleep_window: float = 0.010
+    error_percent_threshold: int = 25
+    rolling_window: float = 10.0
+
+
+class CircuitBreaker:
+    CLOSED, OPEN, HALF_OPEN = "closed", "open", "half_open"
+
+    def __init__(self, name: str, config: HystrixConfig):
+        self.name = name
+        self.config = config
+        self.open_at = 0.0
+        self.active = 0
+        self._events: deque[tuple[float, bool]] = deque()
+        self.state = self.CLOSED
+
+    def acquire_locks(self) -> None:
+        now = time.monotonic()
+        if self.state == self.OPEN:
+            if now - self.open_at < self.config.sleep_window:
+                raise CircuitOpenError(f"hystrix: circuit '{self.name}' is open")
+            # let exactly one request probe run through
+            self.state = self.HALF_OPEN
+        elif self.state == self.HALF_OPEN:
+            raise CircuitOpenError(f"hystrix: circuit '{self.name}' is open (probe in flight)")
+        if self.active >= self.config.max_concurrent_requests:
+            raise MaxConcurrencyError(f"hystrix: max concurrency reached on {self.name}")
+        self.active += 1
+
+    def release(self, is_success: Optional[bool]) -> None:
+        now = time.monotonic()
+        self.active -= 1
+        if self.state == self.HALF_OPEN:
+            if is_success is None:
+                # it will be probing again afterwards
+                self.state, self.open_at = self.OPEN, now - self.config.sleep_window
+            else:
+                self.state = self.CLOSED if is_success else self.OPEN
+                self.open_at = now
+                self._events.clear()
+            return
+
+        if is_success is None:
+            return
+
+        self._events.append((now, is_success))
+        while self._events and now - self._events[0][0] > self.config.rolling_window:
+            self._events.popleft()
+        total = len(self._events)
+        if total >= self.config.request_volume_threshold:
+            failed = sum(1 for _, ok in self._events if not ok)
+            if failed * 100 >= self.config.error_percent_threshold * total:
+                self.state, self.open_at = self.OPEN, now
+                self._events.clear()
+                log.warning("hystrix: circuit is open at {0}".format(self.name))
+
+
+Fallback = Callable[[Exception], Union[Optional[Response], Awaitable[Optional[Response]]]]
+
+
+class HystrixClient(HTTPClient):
+    def __init__(
+        self,
+        command_name: str,
+        config: Optional[HystrixConfig] = None,
+        fallback: Optional[Fallback] = None,
+        **kwargs: Any,
+    ) -> None:
+        self.config = config or HystrixConfig()
+        self.breaker = CircuitBreaker(name=command_name, config=self.config)
+        self.fallback = fallback
+        super().__init__(**kwargs)
+
+    @property
+    def circuit_state(self) -> str:
+        return self.breaker.state
+
+    async def _fallback_or_raise(self, error: Exception) -> Response:
+        if self.fallback is not None:
+            response = await maybe_await(self.fallback(error))
+            if response is not None:
+                return response
+        raise error
+
+    async def do_request(self, request: Request) -> Response:
+        try:
+            self.breaker.acquire_locks()
+        except (CircuitOpenError, MaxConcurrencyError) as err:
+            return await self._fallback_or_raise(err)
+
+        is_success: Optional[bool] = False
+
+        try:
+            response = await asyncio.wait_for(super().do_request(request), self.config.timeout)
+            is_success = True
+            return response
+        except asyncio.CancelledError:
+            is_success = None
+            raise
+        except asyncio.TimeoutError:
+            err: Exception = HystrixTimeoutError(
+                f"hystrix: timeout after {self.config.timeout} seconds on '{self.breaker.name}'"
+            )
+        except Exception as e:
+            err = e
+        finally:
+            self.breaker.release(is_success=is_success)
+        return await self._fallback_or_raise(error=err)
