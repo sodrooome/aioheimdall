@@ -9,8 +9,9 @@ description = "An asynchronous, dependency-free Python port of gojek/heimdall"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
+authors = [{ name = "Ryan Febriansyah" }]
 license-files = ["LICENSE"]
-keywords = ["asyncio", "http", "http-client", "retry", "backoff", "heimdall"]
+keywords = ["asyncio", "http", "http-client", "retry", "backoff", "circuit-breaker", "hystrix", "heimdall"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: AsyncIO",
@@ -22,9 +23,16 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
     "Topic :: Internet :: WWW/HTTP",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/sodrooome/aioheimdall"
+Source = "https://github.com/sodrooome/aioheimdall"
+Issues = "https://github.com/sodrooome/aioheimdall/issues"
 
 [tool.hatch.version]
 path = "aioheimdall/client.py"

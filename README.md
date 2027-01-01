@@ -1,19 +1,19 @@
 # aioheimdall
 
-An asynchronous Python port of [gojek/heimdall](https://github.com/gojek/heimdall), the HTTP client library written in Go. It is built on `asyncio` and uses only the standard library
+An asynchronous Python port of [gojek/heimdall](https://github.com/gojek/heimdall), the HTTP client library written in Go. It is built on `asyncio` and uses only the standard library: no dependencies
 
-> [!WARNING]
-> **Alpha library: not finished yet** `HTTPClient` is usable but still has a [known issue](#retries-and-errors), and the circuit-breaking `HystrixClient` is not implemented. The public-facing API may still change
+> [!NOTE]
+> **Alpha release (0.1.0).** Every component below works and is tested, but the public API may still change before 1.0
 
 ## Status of Development
 
-| Component                                                                      | State                                    |
-| ------------------------------------------------------------------------------ | ---------------------------------------- |
-| `Transport`: HTTP/1.1, keep-alive pooling, redirects, gzip/deflate             | Available                                |
-| `ConstantBackoff`, `ExponentialBackoff`, `Retrier`, `RetrierFunc`, `NoRetrier` | Available                                |
-| `Plugin`, `RequestLogger`                                                      | Available                                |
-| `HTTPClient`: retries, timeouts and plugins combined                           | Available, with a known issue            |
-| `HystrixClient`, `HystrixConfig`: circuit breaker                              | Planned                                  |
+| Component                                                                      | State     |
+| ------------------------------------------------------------------------------ | --------- |
+| `Transport`: HTTP/1.1, keep-alive pooling, redirects, gzip/deflate             | Available |
+| `ConstantBackoff`, `ExponentialBackoff`, `Retrier`, `RetrierFunc`, `NoRetrier` | Available |
+| `Plugin`, `RequestLogger`                                                      | Available |
+| `HTTPClient`: retries, timeouts and plugins combined                           | Available |
+| `HystrixClient`, `HystrixConfig`: circuit breaker with fallback                | Available |
 
 At the moment, HTTP/2 is not supported (yet)
 
@@ -21,20 +21,15 @@ At the moment, HTTP/2 is not supported (yet)
 
 Requires Python 3.10 or newer version
 
-Currently, aioheimdall is alpha software and hasn't been published to the official PyPI. For now, you can install it from a copy of this repository in either of these ways:
+```sh
+pip install aioheimdall
+```
 
-1. Install it directly from the project folder:
+To work on `aioheimdall` itself, install it from a clone of this repository in editable mode, so your changes are picked up without reinstalling:
 
-   ```sh
-   pip install .
-   ```
-
-2. Build a wheel with [uv](https://docs.astral.sh/uv/), then install it in any environment:
-
-   ```sh
-   uv build
-   pip install dist/aioheimdall-*.whl
-   ```
+```sh
+pip install -e .
+```
 
 ## Usage
 
@@ -42,7 +37,7 @@ Currently, aioheimdall is alpha software and hasn't been published to the offici
 
 ```python
 import asyncio
-from aioheimdall.client import HTTPClient, RequestLogger
+from aioheimdall import HTTPClient, RequestLogger
 
 
 async def main():
@@ -54,7 +49,13 @@ async def main():
 asyncio.run(main())
 ```
 
-This example is also available in [`examples/`](examples/). For now, `HTTPClient` must be imported from `aioheimdall.client`, as it is not exported from the top-level package yet.
+More runnable examples are in [`examples/`](examples/):
+
+| File                                                | Shows                                                 |
+| --------------------------------------------------- | ----------------------------------------------------- |
+| [`basic_example.py`](examples/basic_example.py)     | `GET`, `POST` with a JSON body, and 4xx handling      |
+| [`retry_example.py`](examples/retry_example.py)     | Exponential backoff, per-attempt timeouts and plugins |
+| [`hystrix_example.py`](examples/hystrix_example.py) | The circuit opening, short-circuiting and a fallback  |
 
 The client provides `get`, `head`, `delete`, `post`, `put` and `patch`, plus `do_request` for sending a `Request` you built yourself. Without `async with`, call `await client.aclose()` when you are done.
 
@@ -70,10 +71,67 @@ The client provides `get`, `head`, `delete`, `post`, `put` and `patch`, plus `do
 
 ### Retries and errors
 
-Timeouts, connection errors and 5xx responses are retried up to `retry_count` times, for every method including `POST`. Responses below 500 are returned as they are, so check `response.is_ok` for 4xx. An invalid URL raises `ValueError` without a retry.
+Timeouts, connection errors and `5xx` responses are retried up to `retry_count` times, for every method including `POST`. Responses below 500 are returned as they are, so check `response.is_ok` for 4xx. An invalid URL raises `ValueError` without a retry.
 
-> [!WARNING]
-> **Known issue:** when every attempt fails, the client is meant to raise `HeimdallError`, with one error per attempt in `errors` and the last 5xx response, if any, in `response`. It currently raises `UnboundLocalError` or `TypeError` instead.
+When every attempt fails, the client raises `HeimdallError`. Its `errors` will holds one error per attempt and the `response` holds the last 5xx response, or `None` if no attempt got one:
+
+```python
+from aioheimdall import HeimdallError
+
+try:
+    await client.get("https://httpbin.org/status/503")
+except HeimdallError as err:
+    print(len(err.errors), err.response.status_code)  # 4 503, with retry_count=3
+```
+
+### Circuit breaker
+
+`HystrixClient` is an `HTTPClient` wrapped in a circuit breaker, following the semantics of heimdall's hystrix client. When too many calls fail, the circuit opens and further calls fail at once with `CircuitOpenError`, without sending a request. After `sleep_window`, one probe call is let through. If it succeeds, then the circuit will closes, otherwise it will opens again.
+
+```python
+from aioheimdall import CircuitOpenError, HeimdallError, HystrixClient, HystrixConfig
+
+
+config = HystrixConfig(timeout=10.0, request_volume_threshold=3, error_percent_threshold=50, sleep_window=5.0)
+
+async with HystrixClient(command_name="payments", config=config, retry_count=2) as hystrix:
+    try:
+        response = await hystrix.get("https://example.com/pay")
+    except CircuitOpenError:
+        ...  # the service is known to be down, no request was sent
+    except HeimdallError:
+        ...  # the request was sent and failed
+    print(hystrix.circuit_state)  # "closed", "open" or "half_open"
+```
+
+It takes `command_name`, `config` and `fallback`, plus every `HTTPClient` option. `HystrixConfig` accepts these options, all times in seconds:
+
+| Option                     | Default | Description                                                            |
+| -------------------------- | ------- | ---------------------------------------------------------------------- |
+| `timeout`                  | `30.0`  | Timeout for the whole call, retries included                           |
+| `max_concurrent_requests`  | `100`   | Calls in flight at once, or more call will raise `MaxConcurrencyError` |
+| `request_volume_threshold` | `10`    | Calls needed in the rolling window before the circuit can open         |
+| `error_percent_threshold`  | `25`    | Percentage of failed calls in the window that opens the circuit        |
+| `sleep_window`             | `0.010` | How long the circuit stays open before a probe call is let through     |
+| `rolling_window`           | `10.0`  | How far back calls are counted                                         |
+
+A call that fails on its whole `timeout` raises `HystrixTimeoutError`. Each `HystrixClient` has its own circuit, so share one client per downstream service.
+
+#### Fallback
+
+A `fallback` is called with the error whenever a call fails or is short-circuited. It can be a plain function or a coroutine. Return a `Response` to give the caller instead, or `None` to raise the original error:
+
+```python
+from aioheimdall import Headers, Response
+
+
+async def from_cache(error: Exception) -> Response | None:
+    cached = await cache.get("payments")
+    return Response(200, "OK", Headers(), cached, "cache") if cached else None
+
+
+hystrix = HystrixClient(command_name="payments", fallback=from_cache)
+```
 
 ### Using the transport directly
 
@@ -170,10 +228,14 @@ class PrintStatus(Plugin):
 
 `RequestLogger` is a ready-made plugin that logs each attempt to the `aioheimdall` logger. Successful requests are logged at `INFO` level, so enable it with `logging.basicConfig(level=logging.INFO)`.
 
-## Building
+## Development
+
+The tests use only `unittest` and a local server, so they need no network access:
 
 ```sh
-uv build
+make test     # run the tests
+make format   # format with ruff
+make build    # build the sdist and wheel
 ```
 
 ## License
